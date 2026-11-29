@@ -46,6 +46,21 @@ floorPlan -site CoreSite -r 1.0 0.70 10.0 10.0 10.0 10.0
 
 # Place I/O pins automatically around the boundary
 assignIoPins -pin *
+ #or we can do like this for set of input pins or clocks 
+ set target_inputs {reset_n scan_en test_mode enable_in}
+
+editPin -pin $target_inputs \
+        -side LEFT \
+        -layer M4 \
+        -spreadType CENTER \
+        -spacing 2.0 \
+        -fixedPin 1
+## Option A: Unplace ALL top-level I/O ports
+dbSet top.terms.pStatus unplaced
+#Fix All Top-Level I/O Ports
+dbSet top.terms.pStatus fixed
+# Verify all I/O pins sit legally on routing tracks with zero overlaps
+checkPinAssignment > ../reports/02_floorplan/check_pins.rpt
 
 saveDesign ../outputs/01_floorplan.enc
 
