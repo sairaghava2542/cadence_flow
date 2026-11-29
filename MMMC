@@ -1,0 +1,26 @@
+# Library sets
+create_library_set -name lib_slow -timing [list ../pdk/lib/slow_vdd1v0.lib]
+create_library_set -name lib_fast -timing [list ../pdk/lib/fast_vdd1v2.lib]
+
+# RC Corners
+create_rc_corner -name rc_worst \
+    -cap_table ../pdk/captable/worst.captable \
+    -T 125
+
+create_rc_corner -name rc_best \
+    -cap_table ../pdk/captable/best.captable \
+    -T -40
+
+# Delay Corners
+create_delay_corner -name dc_slow -library_set lib_slow -rc_corner rc_worst
+create_delay_corner -name dc_fast -library_set lib_fast -rc_corner rc_best
+
+# Constraint Modes
+create_constraint_mode -name func_mode -sdc_files [list ../constraints/design.sdc]
+
+# Analysis Views
+create_analysis_view -name view_setup -constraint_mode func_mode -delay_corner dc_slow
+create_analysis_view -name view_hold  -constraint_mode func_mode -delay_corner dc_fast
+
+# Set active views
+set_analysis_view -setup [list view_setup] -hold [list view_hold]
