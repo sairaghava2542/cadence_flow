@@ -1,0 +1,266 @@
+**Cadence Tempus Timing Signoff Solution** is the industry-standard signoff STA engine used alongside Cadence Innovus. Below is a structured progression from **basic single-corner signoff** to **advanced multi-voltage, POCV/LVF, PBA, and ECO closure**, followed by **pro-level Tempus console shortcuts and `dbGet` idioms**.
+
+---
+
+### Part 1: Basic Signoff STA Flow (Single-Corner Setup & Hold)
+
+At the foundational level, Tempus reads your liberty timing libraries (`.lib`), post-route gate-level netlist (`.v`), coupled parasitic file (`.spef`), and timing constraints (`.sdc`), propagates clocks, and generates setup/hold timing reports.
+
+```tcl
+################################################################################
+# 1. Basic Single-Corner Signoff STA Script - Cadence Tempus
+################################################################################
+
+# 1. Read Liberty Libraries & Gate-Level Netlist
+read_lib ../pdk/lib/stdcells_ss_0p9v_125c.lib
+read_lib ../pdk/lib/sram_ss_0p9v_125c.lib
+read_verilog ../outputs/soc_top_signoff.v
+set_top_module soc_top
+
+# 2. Read Coupled SPEF & SDC Constraints
+read_spef ../outputs/soc_top_rc_worst.spef
+read_sdc  ../constraints/soc_top.sdc
+
+# 3. Configure Basic Analysis Modes (Propagated Clocks + OCV + CPPR)
+set_delay_cal_mode -siAware true
+set_analysis_mode -analysisType onChipVariation \
+                  -cppr both \
+                  -checkType setup
+
+# 4. Run Timing Update & Generate Setup / Hold / DRV Reports
+update_timing -full
+report_timing -max_paths 50 -nworst 1 -path_type full_clock > ../reports/sta/setup_top50.rpt
+report_timing -early -max_paths 50 -nworst 1 -path_type full_clock > ../reports/sta/hold_top50.rpt
+report_constraint -all_violators > ../reports/sta/all_violators.rpt
+report_analysis_summary > ../reports/sta/summary.rpt
+
+```
+
+---
+
+### Part 2: Intermediate Signoff STA (DMMMC, SI Crosstalk & Multi-Voltage UPF)
+
+Production chips require **Distributed Multi-Mode Multi-Corner (DMMMC)** analysis—evaluating Functional, Scan-Shift, and Scan-Capture modes simultaneously across worst/best PVT and RC corners, including **Signal Integrity (SI)** crosstalk delta-delay and **IEEE 1801 UPF** power-state voltage scaling.
+
+#### 1. Multi-Corner / Multi-Mode Setup (`tempus_mmmc.tcl`)
+
+```tcl
+# Define Library Sets per PVT & Voltage Domain (1.0V Top & 0.8V Subsys)
+create_library_set -name lib_ss_125c \
+    -timing {../pdk/lib/stdcells_1p0v_ss_125c.lib ../pdk/lib/stdcells_0p8v_ss_125c.lib}
+create_library_set -name lib_ff_m40c \
+    -timing {../pdk/lib/stdcells_1p0v_ff_m40c.lib ../pdk/lib/stdcells_0p8v_ff_m40c.lib}
+
+# Define RC Corners (SPEF + Temperature)
+create_rc_corner -name rc_cworst_125c -T 125 -spef ../outputs/soc_top_rc_cworst.spef
+create_rc_corner -name rc_cbest_m40c  -T -40 -spef ../outputs/soc_top_rc_cbest.spef
+
+# Combine into Delay Corners
+create_delay_corner -name dc_setup -library_set lib_ss_125c -rc_corner rc_cworst_125c
+create_delay_corner -name dc_hold  -library_set lib_ff_m40c -rc_corner rc_cbest_m40c
+
+# Define Functional & DFT Constraint Modes
+create_constraint_mode -name func_mode -sdc_files {../constraints/func.sdc}
+create_constraint_mode -name scan_mode -sdc_files {../constraints/scan.sdc}
+
+# Create Active Analysis Views
+create_analysis_view -name view_func_setup -constraint_mode func_mode -delay_corner dc_setup
+create_analysis_view -name view_func_hold  -constraint_mode func_mode -delay_corner dc_hold
+create_analysis_view -name view_scan_hold  -constraint_mode scan_mode -delay_corner dc_hold
+
+set_analysis_view -setup {view_func_setup} \
+                  -hold  {view_func_hold view_scan_hold}
+
+```
+
+#### 2. Integrating UPF & SI Crosstalk in Tempus
+
+```tcl
+# Load MMMC & Netlist
+read_mmmc ./tempus_mmmc.tcl
+read_verilog ../outputs/soc_top_signoff.v
+set_top_module soc_top
+
+# Read & Commit UPF Power Intent so Tempus checks Power State Table (PST) crossings
+read_power_intent -1801 ../constraints/soc_top.upf
+commit_power_intent
+
+# Enable Signal Integrity (Crosstalk Delay + Glitch) & Simultaneous Switching Window (SSW) analysis
+set_si_mode -enable_delay_report true \
+            -enable_glitch_report true \
+            -enable_glitch_propagation true \
+            -num_si_iteration 3
+
+update_timing -full
+report_noise -all_violators > ../reports/sta/si_glitch_violators.rpt
+
+```
+
+---
+
+### Part 3: Advanced Industry Signoff (POCV/LVF, Path-Based Analysis & Signoff ECO)
+
+At advanced nodes (**7nm, 5nm, 3nm**), flat OCV derates are overly pessimistic. Industry signoff relies on **Parametric OCV (POCV) / Liberty Variation Format (LVF)**, **Path-Based Analysis (PBA)** to remove Graph-Based Analysis (GBA) slew pessimism, and **Tempus Physically-Aware ECO** to generate surgical fix scripts for Innovus.
+
+#### 1. POCV / LVF & Statistical Variation Setup
+
+```tcl
+# Enable POCV / LVF statistical variation analysis (uses 3-sigma RSS instead of flat derates)
+set_analysis_mode -analysisType onChipVariation \
+                  -cppr both \
+                  -aocv true \
+                  -pocv true
+
+set_delay_cal_mode -eng_enableStatisticalDelay true \
+                   -pocv_enable_extended_moments true
+
+# Load foundry POCV coefficient side-files (if not embedded directly inside LVF .lib)
+read_aocv ../pdk/pocv/stdcells_ss_125c.pocv
+
+```
+
+#### 2. Path-Based Analysis (PBA) vs. Graph-Based Analysis (GBA)
+
+* **GBA (`update_timing`):** Propagates the worst slew at every merged pin—fast, but artificially pessimistic.
+* **PBA (`retime` / `-retime path_slew_propagation`):** Recalculates exact cell delays and slews along individual violating paths using the actual input slew of that specific path, often recovering **15–40 ps** of artificial setup/hold violation without touching the layout.
+
+```tcl
+# Run Path-Based Analysis (PBA) on the top 500 violating GBA paths
+report_timing -late \
+              -max_paths 500 \
+              -nworst 1 \
+              -retime path_slew_propagation \
+              -retime_mode exhaustive \
+              -format {instance cell arc delay slew arrival required} \
+              > ../reports/sta/pba_setup_signoff.rpt
+
+report_timing -early \
+              -max_paths 500 \
+              -nworst 1 \
+              -retime path_slew_propagation \
+              -retime_mode exhaustive \
+              > ../reports/sta/pba_hold_signoff.rpt
+
+```
+
+#### 3. Generating Physically-Aware Signoff ECO Scripts (`eco_opt_design`)
+
+When residual PBA violations remain, Tempus reads the physical LEF/DEF from Innovus so it only inserts buffers where whitespace exists and swaps $V_T$ (e.g., `HVT` $\rightarrow$ `LVT`/`ULVT`) without causing placement overlaps:
+
+```tcl
+# Load physical floorplan/placement context (LEF + DEF) for placement-aware ECO
+read_lef ../pdk/lef/tech.lef
+read_lef ../pdk/lef/stdcells.lef
+read_def ../outputs/soc_top_signoff.def
+
+# Configure allowed VT-swap and buffer-sizing cells
+set_eco_opt_mode -reset
+set_eco_opt_mode -allow_filler_insertion false \
+                 -eco_file_prefix ../outputs/tempus_signoff_eco \
+                 -retime path_slew_propagation
+
+# Fix Setup, Hold, and DRV violations using PBA signoff accuracy
+eco_opt_design -setup
+eco_opt_design -hold
+eco_opt_design -drv
+
+```
+
+*(Tempus writes `tempus_signoff_eco_innovus.tcl`, which you source directly inside Innovus followed by `ecoPlace` and `ecoRoute`.)*
+
+---
+
+### Part 4: Pro-Level Tempus Console Shortcuts & Debugging Idioms
+
+Experienced STA engineers rarely waste time opening 500 MB text reports in an editor—they slice paths interactively in the Tempus TCL shell using custom aliases, `report_timing` filters, and `dbGet`.
+
+#### 1. Essential `report_timing` Debugging Flags
+
+| Goal | Pro Command / Flag |
+| --- | --- |
+| **Inspect single failing path with full clock tree & delta delay** | `report_timing -from [get_pins u_cpu/regA/CK] -to [get_pins u_cpu/regB/D] -path_type full_clock -net -si_delay` |
+| **Print compact 1-line summary of top 20 failing paths** | `report_timing -max_paths 20 -path_type summary` |
+| **Find only paths with negative slack (`< 0`)** | `report_timing -max_paths 100 -slack_lesser_than 0.0` |
+| **Check why a path is unconstrained** | `report_timing -unconstrained -to [get_pins u_block/out_reg/D]` |
+| **Isolate cross-clock-domain paths** | `report_timing -from [get_clocks clk_core] -to [get_clocks clk_peri] -max_paths 20` |
+| **Verify PBA slack of a specific GBA path** | `report_timing -from <start_pin> -to <end_pin> -retime path_slew_propagation` |
+
+#### 2. Fast Timing Collection & `dbGet` One-Liners
+
+* **Count total violating endpoints immediately:**
+```tcl
+sizeof_collection [get_timing_paths -max_paths 5000 -slack_lesser_than 0.0]
+
+```
+
+
+* **Extract the worst 10 bottleneck cells (cells appearing in the most failing paths):**
+```tcl
+report_bottleneck -max_cells 10 -slack_lesser_than 0.0
+
+```
+
+
+* **Check annotated vs. unannotated nets (verify SPEF completeness):**
+```tcl
+report_annotated_parasitics -list_not_annotated > unannotated_nets.rpt
+
+```
+
+
+* **Inspect exact cell delay, input slew, and output load on any pin:**
+```tcl
+get_property [get_pins u_alu/U45/Y] actual_rise_transition_max
+get_property [get_pins u_alu/U45/Y] effective_capacitance_max
+
+```
+
+
+* **Query physical coordinates or $V_T$ class of a cell on a failing path (when LEF/DEF is loaded):**
+```tcl
+dbGet [dbGet -p top.insts.name u_alu/U45].cell.name
+dbGet [dbGet -p top.insts.name u_alu/U45].pt
+
+```
+
+
+
+#### 3. Drop-In `~/.tempusrc` Pro Aliases
+
+Save these aliases in your `~/.tempusrc` (or project `setup.tcl`) to cut interactive debugging time in half:
+
+```tcl
+# Quick Setup Summary (Top 10 worst paths)
+proc rt_setup {{n 10}} {
+    report_timing -late -max_paths $n -nworst 1 -path_type summary
+}
+
+# Quick Hold Summary (Top 10 worst paths)
+proc rt_hold {{n 10}} {
+    report_timing -early -max_paths $n -nworst 1 -path_type summary
+}
+
+# Quick PBA Check on Top N Setup Violations
+proc rt_pba {{n 10}} {
+    report_timing -late -max_paths $n -nworst 1 -retime path_slew_propagation -path_type summary
+}
+
+# Quick Pin-to-Pin Full Clock + SI Trace
+proc rt_pin {from_pin to_pin} {
+    report_timing -from [get_pins $from_pin] -to [get_pins $to_pin] \
+                  -path_type full_clock -net -si_delay -retime path_slew_propagation
+}
+
+# Quick Violations Overview (WNS, TNS, Failing Endpoints per View)
+proc qor {} {
+    report_analysis_summary
+}
+
+```
+
+### Industry Signoff Checklist Before Tapeout Signoff
+
+1. **Zero unannotated nets** (`report_annotated_parasitics` shows 100% SPEF annotation on all clock and data nets).
+2. **Zero `check_timing` errors** (no unclocked registers, missing input/output delays, or unintended combinational loops).
+3. **Clean PBA Setup & Hold** (`WNS >= 0.000 ns` across every MMMC view under `exhaustive` PBA mode with POCV/LVF enabled).
+4. **Zero SI Glitch & DRV violations** (`report_noise` and `report_constraint -all_violators` show 0 glitch, `max_transition`, `max_capacitance`, and `min_pulse_width` violations).
