@@ -24,6 +24,20 @@ set init_gnd_net {VSS}
 
 init_design
 
+set in_ports    [dbGet -e [dbGet -p top.terms.direction input].name]
+set out_ports   [dbGet -e [dbGet -p top.terms.direction output].name]
+set inout_ports [dbGet -e [dbGet -p top.terms.direction inout].name]
+set all_clks    [dbGet -e head.clocks.name]
+
+puts "Input Ports  ([llength $in_ports])  : $in_ports"
+puts "Output Ports ([llength $out_ports]) : $out_ports"
+puts "Inout Ports  ([llength $inout_ports]) : $inout_ports"
+puts "Active Clocks ([llength $all_clks]) : $all_clks"
+
+# 4. Run Design & Timing Sanity Checks
+checkDesign -all -outDir ../reports/import_sanity_checks
+check_timing -verbose > ../reports/import_sanity_checks/check_timing.rpt
+
 #-------------------------------------------------------------------------------
 # 2. Floorplanning
 #-------------------------------------------------------------------------------
