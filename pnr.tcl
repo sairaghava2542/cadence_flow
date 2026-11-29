@@ -99,6 +99,11 @@ sroute -connect { blockPin padPin padRing corePin floatingStripe } \
        -layerChangeRange { M1 M6 } \
        -allowJogging 1 -allowLayerChange 1
 
+
+# do tafter placemnt : checkPlace ../reports/04_preplace/preplace_check_place.rpt
+verifyConnectivity -nets {VDD VDD_LOW VSS} -type special -noAntenna \
+                   -report ../reports/04_preplace/final_pg_check.rpt
+                   
 saveDesign ../outputs/02_powerplan.enc
 
 #-------------------------------------------------------------------------------
