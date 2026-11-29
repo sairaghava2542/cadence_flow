@@ -62,6 +62,16 @@ dbSet top.terms.pStatus fixed
 # Verify all I/O pins sit legally on routing tracks with zero overlaps
 checkPinAssignment > ../reports/02_floorplan/check_pins.rpt
 
+# Option B: If macros were placed manually in GUI, lock them so placement cannot move them
+setInstancePlacementStatus -allHardMacros -status fixed
+
+# Add placement halo (keepout margin) around all hard macros so std cells do not crowd macro pins
+# Margin order: Left Bottom Right Top (in um)
+addHaloToBlock {15.0 15.0 15.0 15.0} -allMacro
+
+# Add routing blockage over macros on lower metal layers (M1-M3) to prevent signal shorting
+addRoutingHalo -space 5.0 -bottom M1 -top M3 -allMacro
+
 saveDesign ../outputs/01_floorplan.enc
 
 #-------------------------------------------------------------------------------
