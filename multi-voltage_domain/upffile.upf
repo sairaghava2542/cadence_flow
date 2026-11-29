@@ -1,0 +1,97 @@
+################################################################################
+# IEEE 1801 UPF Power Intent - Matches Cadence Innovus Script (soc_top)
+################################################################################
+upf_version 2.1
+
+# 1. Create Power Domains
+# Default top-level always-on domain
+create_power_domain PD_TOP -include_scope
+
+# Secondary voltage & power-gated domain for hierarchical instance u_subsys_low
+create_power_domain PD_SUBSYS_LOW -elements {u_subsys_low}
+
+# 2. Create Supply Nets & Ports
+create_supply_port VDD
+create_supply_port VDD_LOW
+create_supply_port VSS
+
+create_supply_net VDD      -domain PD_TOP
+create_supply_net VDD_LOW  -domain PD_SUBSYS_LOW
+create_supply_net VVDD_LOW -domain PD_SUBSYS_LOW   ;# Switched virtual rail inside PD_SUBSYS_LOW
+create_supply_net VSS      -domain PD_TOP
+create_supply_net VSS      -domain PD_SUBSYS_LOW -reuse
+
+# Connect top-level supply ports to internal supply nets
+connect_supply_net VDD     -ports {VDD}
+connect_supply_net VDD_LOW -ports {VDD_LOW}
+connect_supply_net VSS     -ports {VSS}
+
+# 3. Assign Primary Power & Ground Nets per Domain
+set_domain_supply_net PD_TOP        -primary_power_net VDD      -primary_ground_net VSS
+set_domain_supply_net PD_SUBSYS_LOW -primary_power_net VVDD_LOW -primary_ground_net VSS
+
+# 4. Create Power Switch (Headers gating VDD_LOW -> VVDD_LOW)
+create_power_switch sw_subsys_low \
+    -domain PD_SUBSYS_LOW \
+    -input_supply_port  {in  VDD_LOW} \
+    -output_supply_port {out VVDD_LOW} \
+    -control_port       {sleep_en u_pmu/subsys_sleep_en} \
+    -ack_port           {sleep_ack u_pmu/subsys_sleep_ack {sleep_en}} \
+    -on_state           {ON_STATE  in {!sleep_en}} \
+    -off_state          {OFF_STATE {sleep_en}}
+
+# Map power switch cell from PDK liberty/LEF (adjust cell/pin names per PDK)
+map_power_switch sw_subsys_low \
+    -domain PD_SUBSYS_LOW \
+    -lib_cells {HEADBUF_X16}
+
+# 5. Isolation Strategy (Clamp outputs of PD_SUBSYS_LOW to 0 when powered off)
+set_isolation iso_subsys_out \
+    -domain PD_SUBSYS_LOW \
+    -isolation_power_net VDD \
+    -isolation_ground_net VSS \
+    -clamp_value 0 \
+    -applies_to outputs
+
+set_isolation_control iso_subsys_out \
+    -domain PD_SUBSYS_LOW \
+    -isolation_signal u_pmu/subsys_iso_en \
+    -isolation_sense high \
+    -location parent
+
+map_isolation_cell iso_subsys_out \
+    -domain PD_SUBSYS_LOW \
+    -lib_cells {ISO_AND_X2 ISO_AND_X4}
+
+# 6. Level Shifter Strategies (0.8V <-> 1.0V Crossings)
+# Low-to-High (0.8V PD_SUBSYS_LOW -> 1.0V PD_TOP)
+set_level_shifter ls_low_to_high \
+    -domain PD_SUBSYS_LOW \
+    -applies_to outputs \
+    -rule low_to_high \
+    -location parent
+
+map_level_shifter_cell ls_low_to_high \
+    -domain PD_SUBSYS_LOW \
+    -lib_cells {LSLH_X2 LSLH_X4}
+
+# High-to-Low (1.0V PD_TOP -> 0.8V PD_SUBSYS_LOW)
+set_level_shifter ls_high_to_low \
+    -domain PD_SUBSYS_LOW \
+    -applies_to inputs \
+    -rule high_to_low \
+    -location self
+
+map_level_shifter_cell ls_high_to_low \
+    -domain PD_SUBSYS_LOW \
+    -lib_cells {LSHL_X2 LSHL_X4}
+
+# 7. Define Power State Table (PST) for Multi-Corner Timing Analysis
+add_port_state VDD      -state {ON_1V0 1.0}
+add_port_state VDD_LOW  -state {ON_0V8 0.8}
+add_port_state VSS      -state {GND    0.0}
+add_port_state sw_subsys_low/out -state {ON_0V8 0.8} -state {OFF off}
+
+create_pst soc_pst -supplies {VDD VDD_LOW sw_subsys_low/out VSS}
+add_pst_state ALL_ON     -pst soc_pst -state {ON_1V0 ON_0V8 ON_0V8 GND}
+add_pst_state SUBSYS_OFF -pst soc_pst -state {ON_1V0 ON_0V8 OFF    GND}
