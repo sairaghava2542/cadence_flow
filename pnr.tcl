@@ -198,6 +198,8 @@ globalNetConnect VSS -type tielo -inst * -override
 # createPlaceBlockage -type partial -density 55 -box {x1 y1 x2 y2}
 
 # Group critical timing paths so place_opt_design prioritizes register-to-register paths
+
+this weight is not working remove this switch and run this cmmds
 group_path -name reg2reg -from [all_registers] -to [all_registers] -weight 5
 group_path -name in2reg  -from [all_inputs]    -to [all_registers] -weight 2
 group_path -name reg2out -from [all_registers] -to [all_outputs]   -weight 2
