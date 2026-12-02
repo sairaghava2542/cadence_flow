@@ -153,6 +153,12 @@ saveDesign ../outputs/02_powerplan.enc
 # 1. Insert Boundary / Endcap Cells (Prevents Well-Proximity & Row-Edge DRVs)
 #-------------------------------------------------------------------------------
 # Placed at the left and right ends of every standard-cell row (and macro/VA edges)
+we neeed to set before adding 
+
+setEndCapMode -leftEdge FILL2 -rightEdge FILL2 -prefix ENDCAP
+addEndCap -coreBoundaryOnly -prefix ENDCAP
+
+then this below is commented 
 addEndCap -preCap ENDCAP_LEFT \
           -postCap ENDCAP_RIGHT \
           -prefix ENDCAP
